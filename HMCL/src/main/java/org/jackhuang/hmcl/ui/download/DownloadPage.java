@@ -7,6 +7,7 @@ import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.scene.Node;
 import org.jackhuang.hmcl.addon.AddonDependencyResolver;
+import org.jackhuang.hmcl.addon.GradleSourceBuilder;
 import org.jackhuang.hmcl.addon.RemoteAddon;
 import org.jackhuang.hmcl.addon.mod.ModLoaderType;
 import org.jackhuang.hmcl.addon.mod.ModManager;
@@ -67,6 +68,7 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import static org.jackhuang.hmcl.setting.SettingsManager.settings;
 import static org.jackhuang.hmcl.ui.FXUtils.runInFX;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -168,6 +170,13 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
                 : repository.getSelectedInstance();
         Path runDirectory = instance != null ? instance.getRunDirectory() : repository.getBaseDirectory();
 
+        if ("mods".equals(subdirectoryName) && instance != null
+                && GradleSourceBuilder.isSourceBuild(file)
+                && settings().githubGiteeGradleBuildProperty().get()) {
+            startGradleSourceBuild(downloadProvider, instance, file);
+            return;
+        }
+
         var targetPath = runDirectory.resolve(subdirectoryName);
 
         FileNameSet existingPaths;
@@ -189,6 +198,53 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
             }
         }, file.file().filename(), new Validator(i18n("install.new_game.malformed"), FileUtils::isNameValid), new Validator(i18n("game_directory.already_exists"), existingPaths::notContains));
 
+    }
+
+    /// Downloads a GitHub/Gitee source archive, compiles it with Gradle and installs the resulting
+    /// jars into the `mods` directory of the target instance.
+    ///
+    /// @param downloadProvider the download provider
+    /// @param instance         the target instance
+    /// @param file             the selected source-build mod version
+    private static void startGradleSourceBuild(DownloadProvider downloadProvider, HMCLGameInstance instance,
+                                               RemoteAddon.Version file) {
+        Path modsDirectory = instance.getRunDirectory().resolve("mods");
+        String baseName = (file.projectId() != null && !file.projectId().isBlank() ? file.projectId() : "source")
+                .replaceAll("[^A-Za-z0-9._-]", "-");
+        Path workDirectory = instance.getRunDirectory().resolve(".hmcl-gradle-build")
+                .resolve(baseName + "-" + System.currentTimeMillis());
+        Path archive = workDirectory.resolve("source.zip");
+        try {
+            Files.createDirectories(workDirectory);
+        } catch (IOException e) {
+            Controllers.dialog(I18n.localizeErrorMessage(e), i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
+            return;
+        }
+
+        FileDownloadTask downloadTask = new FileDownloadTask(
+                downloadProvider.getDownloadCandidates(file.file().url()), archive);
+        downloadTask.setName(file.name());
+        AtomicReference<List<Path>> built = new AtomicReference<>(List.of());
+
+        Task<?> task = downloadTask.thenCompose(() ->
+                Task.supplyAsync(Schedulers.io(), () -> GradleSourceBuilder.build(archive, workDirectory, modsDirectory))
+                        .thenAccept(jars -> {
+                            built.set(jars);
+                            FileUtils.deleteDirectoryQuietly(workDirectory);
+                        }));
+
+        Controllers.taskDialog(task.whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+            if (exception != null) {
+                if (!(exception instanceof CancellationException)) {
+                    Controllers.dialog(i18n("download.gradle_build.failed") + "\n"
+                                    + I18n.localizeErrorMessage(exception),
+                            i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
+                }
+            } else {
+                String names = built.get().stream().map(p -> p.getFileName().toString()).reduce((a, b) -> a + ", " + b).orElse("");
+                Controllers.showToast(i18n("download.gradle_build.success", names));
+            }
+        }), i18n("download.gradle_build.title", file.name()), TaskCancellationAction.NORMAL);
     }
 
     /// Resolves the dependency plan of a mod in the background and, when the mod has optional

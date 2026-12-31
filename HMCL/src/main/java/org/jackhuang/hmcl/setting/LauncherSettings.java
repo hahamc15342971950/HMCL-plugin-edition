@@ -526,6 +526,15 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
         return defaultAddonSource;
     }
 
+    /// Whether GitHub/Gitee source mods are compiled with Gradle after downloading.
+    @SerializedName("githubGiteeGradleBuild")
+    private final BooleanProperty githubGiteeGradleBuild = new SimpleBooleanProperty(true);
+
+    /// Returns the property controlling whether GitHub/Gitee mods are compiled with Gradle after download.
+    public BooleanProperty githubGiteeGradleBuildProperty() {
+        return githubGiteeGradleBuild;
+    }
+
     /// Whether proxy authentication is enabled.
     @SerializedName("hasProxyAuth")
     private final BooleanProperty hasProxyAuth = new SimpleBooleanProperty();

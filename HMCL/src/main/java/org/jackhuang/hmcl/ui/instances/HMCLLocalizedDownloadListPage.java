@@ -8,6 +8,8 @@ import org.jackhuang.hmcl.addon.RemoteAddon;
 import org.jackhuang.hmcl.game.LocalizedRemoteAddonRepository;
 import org.jackhuang.hmcl.addon.RemoteAddonRepository;
 import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
+import org.jackhuang.hmcl.addon.repository.GiteeRemoteAddonRepository;
+import org.jackhuang.hmcl.addon.repository.GitHubRemoteAddonRepository;
 import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
 import org.jackhuang.hmcl.util.i18n.I18n;
 
@@ -19,7 +21,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
     public static DownloadListPage ofMod(DownloadPage.DownloadCallback callback, boolean instanceSelection) {
-        return new HMCLLocalizedDownloadListPage(callback, instanceSelection, RemoteAddon.Type.MOD, true, true);
+        return new HMCLLocalizedDownloadListPage(callback, instanceSelection, RemoteAddon.Type.MOD, true, true, true, true);
     }
 
     public static DownloadListPage ofModrinthMod(DownloadPage.DownloadCallback callback, boolean instanceSelection) {
@@ -41,6 +43,11 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
     }
 
     private HMCLLocalizedDownloadListPage(DownloadPage.DownloadCallback callback, boolean instanceSelection, RemoteAddon.Type type, boolean curseForge, boolean modrinth) {
+        this(callback, instanceSelection, type, curseForge, modrinth, false, false);
+    }
+
+    private HMCLLocalizedDownloadListPage(DownloadPage.DownloadCallback callback, boolean instanceSelection, RemoteAddon.Type type,
+                                          boolean curseForge, boolean modrinth, boolean github, boolean gitee) {
         super(type, new Repository(), callback, instanceSelection);
         ((Repository) repository).downloadSource.bind(downloadSource);
 
@@ -48,27 +55,27 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
 
         boolean supportedCurseForge = curseForge && CurseForgeRemoteAddonRepository.isAvailable();
 
-        downloadSources.setAll("addon.modrinth");
+        if (modrinth) {
+            downloadSources.add("addon.modrinth");
+        }
         if (supportedCurseForge) {
             downloadSources.add("addon.curseforge");
         }
+        if (github) {
+            downloadSources.add("addon.github");
+        }
+        if (gitee) {
+            downloadSources.add("addon.gitee");
+        }
+        if (downloadSources.isEmpty()) {
+            throw new AssertionError("Should not be here.");
+        }
 
-        if ("curseforge".equalsIgnoreCase(settings().defaultAddonSourceProperty().get())) {
-            if (supportedCurseForge) {
-                downloadSource.set("addon.curseforge");
-            } else if (modrinth) {
-                downloadSource.set("addon.modrinth");
-            } else {
-                throw new AssertionError("Should not be here.");
-            }
+        String preferred = "addon." + settings().defaultAddonSourceProperty().get().toLowerCase(java.util.Locale.ROOT);
+        if (downloadSources.contains(preferred)) {
+            downloadSource.set(preferred);
         } else {
-            if (modrinth) {
-                downloadSource.set("addon.modrinth");
-            } else if (supportedCurseForge) {
-                downloadSource.set("addon.curseforge");
-            } else {
-                throw new AssertionError("Should not be here.");
-            }
+            downloadSource.set(downloadSources.get(0));
         }
     }
 
@@ -83,8 +90,12 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
         protected RemoteAddonRepository getBackedRemoteModRepository() {
             if ("addon.modrinth".equals(downloadSource.get())) {
                 return ModrinthRemoteAddonRepository.getInstance();
-            } else {
+            } else if ("addon.curseforge".equals(downloadSource.get())) {
                 return CurseForgeRemoteAddonRepository.getInstance();
+            } else if ("addon.github".equals(downloadSource.get())) {
+                return GitHubRemoteAddonRepository.getInstance();
+            } else {
+                return GiteeRemoteAddonRepository.getInstance();
             }
         }
 
@@ -96,6 +107,9 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
             return "";
         }
 
+        if ("addon.github".equals(downloadSource.get()) || "addon.gitee".equals(downloadSource.get())) {
+            return category;
+        }
         String key = ("addon.modrinth".equals(downloadSource.get()) ? "modrinth" : "curse") + ".category." + category;
         try {
             return I18n.getResourceBundle().getString(key);
@@ -110,10 +124,15 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
 
     @Override
     protected String getLocalizedOfficialPage() {
-        if ("addon.modrinth".equals(downloadSource.get())) {
+        String source = downloadSource.get();
+        if ("addon.modrinth".equals(source)) {
             return i18n("addon.modrinth");
-        } else {
+        } else if ("addon.curseforge".equals(source)) {
             return i18n("addon.curseforge");
+        } else if ("addon.github".equals(source)) {
+            return i18n("addon.github");
+        } else {
+            return i18n("addon.gitee");
         }
     }
 }

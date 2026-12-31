@@ -89,7 +89,7 @@ public class DownloadSettingsPage extends StackPane {
                 var defaultAddonSourcePane = new LineSelectButton<String>();
                 defaultAddonSourcePane.setTitle(i18n("settings.launcher.default_addon_source"));
                 defaultAddonSourcePane.setNullSafeConverter(key -> I18n.i18n("addon." + key));
-                defaultAddonSourcePane.setItems("modrinth", "curseforge");
+                defaultAddonSourcePane.setItems("modrinth", "curseforge", "github", "gitee");
                 defaultAddonSourcePane.valueProperty().bindBidirectional(settings().defaultAddonSourceProperty());
 
                 gameContent.getContent().setAll(versionListSourcePane, downloadSourcePane, defaultAddonSourcePane);
@@ -177,7 +177,18 @@ public class DownloadSettingsPage extends StackPane {
                 }
             }, settings().autoDownloadThreadsProperty(), settings().downloadThreadsProperty()));
 
-            downloadList.getContent().addAll(fileCommonLocationSublist, downloadThreadsSublist);
+            ComponentSublist gradleBuildSublist = new ComponentSublist(() -> {
+                JFXCheckBox build = new JFXCheckBox(i18n("settings.launcher.github_gitee_build"));
+                build.selectedProperty().bindBidirectional(settings().githubGiteeGradleBuildProperty());
+                return List.of(build);
+            });
+            gradleBuildSublist.setTitle(i18n("settings.launcher.github_gitee_build"));
+            gradleBuildSublist.setHasSubtitle(true);
+            gradleBuildSublist.descriptionProperty().bind(Bindings.createStringBinding(
+                    () -> i18n("settings.launcher.github_gitee_build.desc"),
+                    settings().githubGiteeGradleBuildProperty()));
+
+            downloadList.getContent().addAll(fileCommonLocationSublist, downloadThreadsSublist, gradleBuildSublist);
             if (DownloadHooks.getBuiltin() instanceof BuiltinMultiThreadDownloadInterceptor builtinDownloader) {
                 downloadList.getContent().add(createBuiltinDownloadSublist(builtinDownloader));
             }

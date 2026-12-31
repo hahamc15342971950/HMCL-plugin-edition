@@ -42,6 +42,7 @@
 | 窗口最大化按钮 | 主窗口标题栏新增「最大化 / 还原」按钮，全屏与最大化状态自动切换图标，不支持最大化的平台自动隐藏 |
 | 可选前置勾选 | 下载的 MOD 带有可选前置依赖（`optional`）时，会弹出勾选对话框，每个可选前置前有复选框，勾选后才会一并下载 |
 | 光影包管理 | 「实例管理」侧边栏新增「光影包管理」页面：浏览、添加、删除、打开光影包（`.zip` 与文件夹），并可直接跳转到光影包下载页面 |
+| GitHub / Gitee 模组源 | 「下载 → MOD」的下载源下拉框新增 GitHub、Gitee；下载后自动（默认开启）使用 Gradle 编译源码并安装生成的 jar 到 mods 目录 |
 
 ---
 
@@ -396,7 +397,22 @@ context.registerDownloadInterceptor(downloadContext -> {
 - 选中一个或多个光影包后，工具栏切换为 删除（带确认对话框）、全选、取消；每行右侧有「在文件管理器中显示」按钮；
 - 操作在后台执行，失败会弹出错误对话框并记录日志。
 
-### 7.4 示例插件「启动笔记」（`HMCLSamplePlugins`）
+### 7.4 GitHub / Gitee 模组下载源与自动 Gradle 编译
+
+「下载 → MOD」页面的下载源下拉框在 Modrinth、CurseForge 之外新增 **GitHub** 与 **Gitee**；「设置 → 下载 → 附加内容默认下载源」也可以把它们设为默认。
+
+- **搜索**：GitHub 使用 `api.github.com/search/repositories`（自动附加 `minecraft mod` 与当前游戏版本关键词），Gitee 使用 `gitee.com/api/v5/search/repositories`；仓库以 `owner/repo` 作为标识，按 `updated` / `stars` 排序。
+- **版本列表**：读取仓库 Releases（`/repos/{id}/releases`），每个 `.jar` 附件作为一个可下载版本（自动忽略 `-sources.jar`、`-javadoc.jar`），版本类型按 prerelease 显示为 Beta 或 Release。
+- **源码自动编译（默认开启）**：若仓库没有带 jar 附件的 Release，会显示「源码构建 (分支名)」版本，下载仓库源码 zip 后自动执行 Gradle 编译：
+  1. 启动器把源码包下载到实例目录下 `.hmcl-gradle-build/` 临时目录并解压；
+  2. 优先使用项目自带的 Gradle Wrapper（`gradlew` / `gradlew.bat`），没有 Wrapper 时调用系统 PATH 中的 `gradle` 命令，执行 `build -x test --no-daemon --console=plain`（自动设置 `JAVA_HOME` 为启动器所用 Java）；
+  3. 编译成功后把 `build/libs` 下可用的 jar（排除 sources、javadoc、dev、shadow、`original-` 前缀）复制到实例 `mods` 目录并清理临时目录；失败时保留构建目录与 `gradle-build.log` 并在错误对话框中给出日志尾部。
+  - 开关位置：「设置 → 下载 → GitHub/Gitee 模组下载后自动 Gradle 编译」，对应配置项 `githubGiteeGradleBuild`，默认 `true`。关闭后下载源码 zip 会按普通文件处理（不会得到可加载的 mod）。
+  - 编译依赖本机 Java 与 Gradle 可用（有 Wrapper 的项目会自动下载对应 Gradle 版本，需要能访问 services.gradle.org；国内网络可在系统 PATH 中提供 gradle，或给 Gradle Wrapper 配置镜像）。
+- **令牌（可选）**：GitHub 匿名 API 每小时仅 60 次，可通过环境变量 `GITHUB_TOKEN` 或 JVM 参数 `-Dhmcl.github.token=<token>` 提供令牌；Gitee 搜索接口通常需要令牌，可通过环境变量 `GITEE_TOKEN` 或 `-Dhmcl.gitee.token=<token>` 提供。
+- 相关代码：`HMCLCore/.../addon/repository/GitHubRemoteAddonRepository.java`、`GiteeRemoteAddonRepository.java`、`HMCLCore/.../addon/GradleSourceBuilder.java`、`ui/download/DownloadPage.java`（`startGradleSourceBuild`）、`ui/main/DownloadSettingsPage.java`、`setting/LauncherSettings.java`。
+
+### 7.5 示例插件「启动笔记」（`HMCLSamplePlugins`）
 
 `HMCLSamplePlugins` 模块包含示例插件「启动笔记」（id：`sample.notes`），演示了：
 

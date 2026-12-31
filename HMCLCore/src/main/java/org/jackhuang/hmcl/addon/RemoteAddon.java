@@ -3,6 +3,8 @@
 package org.jackhuang.hmcl.addon;
 
 import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
+import org.jackhuang.hmcl.addon.repository.GiteeRemoteAddonRepository;
+import org.jackhuang.hmcl.addon.repository.GitHubRemoteAddonRepository;
 import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
 import org.jackhuang.hmcl.download.DownloadProvider;
 import org.jackhuang.hmcl.task.FileDownloadTask;
@@ -125,7 +127,9 @@ public record RemoteAddon(String slug, String author, String title, String descr
 
     public enum Source {
         CURSEFORGE(CurseForgeRemoteAddonRepository.getInstance()),
-        MODRINTH(ModrinthRemoteAddonRepository.getInstance());
+        MODRINTH(ModrinthRemoteAddonRepository.getInstance()),
+        GITHUB(GitHubRemoteAddonRepository.getInstance()),
+        GITEE(GiteeRemoteAddonRepository.getInstance());
 
         private final RemoteAddonRepository repo;
 

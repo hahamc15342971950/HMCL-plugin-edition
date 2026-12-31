@@ -237,6 +237,8 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
             this.source = switch (data.currentVersion().source()) {
                 case CURSEFORGE -> i18n("addon.curseforge");
                 case MODRINTH -> i18n("addon.modrinth");
+                case GITHUB -> i18n("addon.github");
+                case GITEE -> i18n("addon.gitee");
             };
 
             this.enabled.set(!data.localAddonFile().isDisabled());
