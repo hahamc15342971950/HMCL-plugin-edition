@@ -51,6 +51,7 @@ public final class GiteeRemoteAddonRepository implements RemoteAddonRepository {
 
     private static final String PREFIX = "https://gitee.com/api/v5";
     private static final String BASE = "https://gitee.com";
+    private static final String SEARCH_ENDPOINT = "https://so.gitee.com/v1/search/widget/wong1slagnlmzwvsu5ya";
 
     private GiteeRemoteAddonRepository() {
     }
@@ -140,31 +141,40 @@ public final class GiteeRemoteAddonRepository implements RemoteAddonRepository {
         if (type != RemoteAddon.Type.MOD) {
             return SearchResult.empty();
         }
+        // Gitee's OpenAPI repository search rejects anonymous requests with 403, so use the public
+        // search widget API that powers so.gitee.com instead.
+        int size = Math.max(1, Math.min(pageSize, 50));
         Map<String, String> query = new LinkedHashMap<>();
         String keyword = StringUtils.isNotBlank(searchFilter) ? searchFilter.trim() : "minecraft";
         if (StringUtils.isNotBlank(gameVersion)) {
             keyword += " " + gameVersion;
         }
         query.put("q", keyword);
-        query.put("page", Integer.toString(Math.max(0, pageOffset) + 1));
-        query.put("per_page", Integer.toString(Math.max(1, Math.min(pageSize, 100))));
-        switch (sortType) {
-            case POPULARITY, TOTAL_DOWNLOADS -> query.put("sort", "stars_count");
-            case LAST_UPDATED, DATE_CREATED -> query.put("sort", "updated_at");
-            default -> {
-            }
-        }
-        query.put("order", sortOrder == SortOrder.ASC ? "asc" : "desc");
-        withToken(query);
+        query.put("from", Integer.toString(Math.max(0, pageOffset) * size));
+        query.put("size", Integer.toString(size));
 
-        String url = NetworkUtils.withQuery(PREFIX + "/search/repositories", query);
-        List<Repo> repos = get(downloadProvider, url, listTypeOf(Repo.class));
-        if (repos == null) {
+        String url = NetworkUtils.withQuery(SEARCH_ENDPOINT, query);
+        WidgetResponse response = get(downloadProvider, url, WidgetResponse.class);
+        if (response == null || response.hits() == null || response.hits().hits() == null) {
             return SearchResult.empty();
         }
-        // Gitee does not report the total count; assume one more page exists after a full page.
-        int totalPages = repos.size() < pageSize ? pageOffset + 1 : pageOffset + 2;
-        return new SearchResult(repos.stream().map(Repo::toAddon), totalPages);
+        List<Hit> hits = response.hits().hits();
+        List<RemoteAddon> addons = new ArrayList<>();
+        for (Hit hit : hits) {
+            RemoteAddon addon = toAddon(hit);
+            if (addon != null) {
+                addons.add(addon);
+            }
+        }
+        long total = response.hits().total() != null && response.hits().total().value() != null
+                ? response.hits().total().value() : -1;
+        int totalPages;
+        if (total >= 0) {
+            totalPages = (int) Math.ceil((double) total / size);
+        } else {
+            totalPages = hits.size() < size ? pageOffset + 1 : pageOffset + 2;
+        }
+        return new SearchResult(addons.stream(), totalPages);
     }
 
     @Override
@@ -357,7 +367,13 @@ public final class GiteeRemoteAddonRepository implements RemoteAddonRepository {
             try {
                 return Instant.parse(value);
             } catch (RuntimeException ignored) {
-                return Instant.EPOCH;
+                try {
+                    return java.time.LocalDateTime.parse(value,
+                                    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
+                            .atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+                } catch (RuntimeException ignoredAgain) {
+                    return Instant.EPOCH;
+                }
             }
         }
     }
@@ -413,5 +429,100 @@ public final class GiteeRemoteAddonRepository implements RemoteAddonRepository {
 
     /// Gitee release asset record.
     public record Asset(@Nullable String name, @SerializedName("browser_download_url") String browserDownloadUrl) {
+    }
+
+    /// Converts a Gitee search widget hit into an addon entry, or `null` when required fields are missing.
+    private static @Nullable RemoteAddon toAddon(Hit hit) {
+        if (hit == null || hit.fields() == null) {
+            return null;
+        }
+        Fields fields = hit.fields();
+        String url = first(fields.url());
+        String fullName = null;
+        if (url != null) {
+            String prefix = BASE + "/";
+            if (url.startsWith(prefix)) {
+                fullName = url.substring(prefix.length());
+            }
+        }
+        if (fullName == null || fullName.isBlank()) {
+            fullName = first(fields.title());
+        }
+        if (fullName == null || fullName.isBlank()) {
+            return null;
+        }
+        fullName = fullName.replaceAll("^/+", "").replaceAll("/+$", "");
+        int slash = fullName.indexOf('/');
+        String ownerName = slash > 0 ? fullName.substring(0, slash) : first(fields.ownerPathKeyword());
+        if (ownerName == null || ownerName.isBlank()) {
+            ownerName = "";
+        }
+        String name = slash > 0 && slash + 1 < fullName.length() ? fullName.substring(slash + 1) : first(fields.path());
+        if (name == null || name.isBlank()) {
+            name = fullName;
+        }
+        String description = first(fields.description());
+        String updatedAt = first(fields.lastPushAt());
+        long id = parseLong(hit._id(), firstLong(fields.id()));
+        Repo repo = new Repo(
+                id,
+                name,
+                fullName,
+                description != null ? description : "",
+                url != null ? url : BASE + "/" + fullName,
+                new Owner(ownerName, null),
+                (int) firstLong(fields.countStar()),
+                (int) firstLong(fields.countFork()),
+                null,
+                null,
+                updatedAt
+        );
+        return repo.toAddon();
+    }
+
+    private static <T> @Nullable T first(List<T> list) {
+        return list == null || list.isEmpty() ? null : list.get(0);
+    }
+
+    private static long firstLong(List<Long> list) {
+        Long value = first(list);
+        return value != null ? value : 0L;
+    }
+
+    private static long parseLong(@Nullable String value, long fallback) {
+        if (value == null || value.isBlank()) {
+            return fallback;
+        }
+        try {
+            return Long.parseLong(value.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    /// Gitee search widget API response.
+    public record WidgetResponse(@Nullable Hits hits) {
+    }
+
+    /// Search result container.
+    public record Hits(@Nullable Total total, @Nullable List<Hit> hits) {
+    }
+
+    /// Total hit count.
+    public record Total(@Nullable Long value, @Nullable String relation) {
+    }
+
+    /// Single search hit.
+    public record Hit(@Nullable String _id, @Nullable Fields fields) {
+    }
+
+    /// Search hit fields returned by the Gitee search widget API.
+    public record Fields(@Nullable List<String> title, @Nullable List<String> url,
+                         @Nullable List<String> description,
+                         @SerializedName("last_push_at") @Nullable List<String> lastPushAt,
+                         @SerializedName("count.star") @Nullable List<Long> countStar,
+                         @SerializedName("count.fork") @Nullable List<Long> countFork,
+                         @SerializedName("owner.path.keyword") @Nullable List<String> ownerPathKeyword,
+                         @Nullable List<Long> id, @Nullable List<String> path) {
     }
 }

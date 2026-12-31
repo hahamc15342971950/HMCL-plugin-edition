@@ -89,7 +89,7 @@ public class DownloadSettingsPage extends StackPane {
                 var defaultAddonSourcePane = new LineSelectButton<String>();
                 defaultAddonSourcePane.setTitle(i18n("settings.launcher.default_addon_source"));
                 defaultAddonSourcePane.setNullSafeConverter(key -> I18n.i18n("addon." + key));
-                defaultAddonSourcePane.setItems("modrinth", "curseforge", "github", "gitee");
+                defaultAddonSourcePane.setItems("auto", "modrinth", "curseforge", "github", "gitee");
                 defaultAddonSourcePane.valueProperty().bindBidirectional(settings().defaultAddonSourceProperty());
 
                 gameContent.getContent().setAll(versionListSourcePane, downloadSourcePane, defaultAddonSourcePane);

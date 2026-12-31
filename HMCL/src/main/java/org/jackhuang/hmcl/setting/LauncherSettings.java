@@ -519,7 +519,7 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The selected default add-on source ID.
     @SerializedName("defaultAddonSource")
-    private final StringProperty defaultAddonSource = new SimpleStringProperty("modrinth");
+    private final StringProperty defaultAddonSource = new SimpleStringProperty("auto");
 
     /// Returns the selected default add-on source ID property.
     public StringProperty defaultAddonSourceProperty() {

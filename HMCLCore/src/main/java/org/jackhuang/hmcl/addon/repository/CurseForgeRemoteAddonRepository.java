@@ -44,7 +44,10 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 /// @see <a href="https://docs.curseforge.com/rest-api">CurseForge API Doc</a>
 public final class CurseForgeRemoteAddonRepository implements RemoteAddonRepository {
 
-    private static final String PREFIX = "https://api.curseforge.com";
+    private static final String OFFICIAL_PREFIX = "https://api.curseforge.com";
+    /// Public Chinese mirror of the CurseForge API, used automatically when no API key is configured.
+    private static final String MIRROR_PREFIX = "https://mod.mcimirror.top/curseforge";
+    private static final String MIRROR_ORIGIN = "https://mod.mcimirror.top";
     private static final String BASE = "https://www.curseforge.com";
     private static final Semaphore SEMAPHORE = new Semaphore(32);
     private static final int DEFAULT_RETRY_COUNT = 3;
@@ -53,15 +56,36 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
 
     public static final String API_KEY = System.getProperty("hmcl.curseforge.apikey", JarUtils.getAttribute("hmcl.curseforge.apikey", ""));
 
+    /// Returns the API base URL currently in use: the official API when an API key is configured,
+    /// otherwise the public mirror.
+    private static String prefix() {
+        return API_KEY.isEmpty() ? MIRROR_PREFIX : OFFICIAL_PREFIX;
+    }
+
+    /// Returns whether the CurseForge repository is available (always true, via the mirror when no
+    /// API key is configured).
+    public static boolean isAvailable() {
+        return true;
+    }
+
+    /// Returns a lightweight URL that can be used to check whether the CurseForge API is reachable.
+    public static String healthCheckUrl() {
+        return prefix() + "/v1/mods/search?gameId=432&classId=6&pageSize=1";
+    }
+
+    /// Rewrites a ForgeCDN download URL to the mirror when the mirror API is in use.
+    private static String rewriteDownloadUrl(String url) {
+        if (API_KEY.isEmpty() && url.startsWith("https://edge.forgecdn.net/")) {
+            return MIRROR_ORIGIN + "/" + url.substring("https://edge.forgecdn.net/".length());
+        }
+        return url;
+    }
+
     private static <R extends HttpRequest> R withApiKey(R request) {
-        if (request.getUrl().startsWith(PREFIX) && !API_KEY.isEmpty()) {
+        if (request.getUrl().startsWith(OFFICIAL_PREFIX) && !API_KEY.isEmpty()) {
             request.header("X-API-KEY", API_KEY);
         }
         return request;
-    }
-
-    public static boolean isAvailable() {
-        return !API_KEY.isEmpty();
     }
 
     public CurseForgeRemoteAddonRepository() {
@@ -69,7 +93,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
 
     @Override
     public String getApiBaseUrl() {
-        return PREFIX;
+        return prefix();
     }
 
     @Override
@@ -131,7 +155,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
             @Nullable Response<List<CurseAddon>> response = null;
 
             @Nullable IOException exception = null;
-            DownloadCandidates candidates = downloadProvider.getDownloadCandidates(NetworkUtils.withQuery(PREFIX + "/v1/mods/search", query));
+            DownloadCandidates candidates = downloadProvider.getDownloadCandidates(NetworkUtils.withQuery(prefix() + "/v1/mods/search", query));
             for (DownloadCandidate candidate : candidates.getCandidates()) {
                 LOG.info("Fetching " + candidate);
                 try {
@@ -287,7 +311,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
         SEMAPHORE.acquireUninterruptibly();
         try {
             if (cancelled.getAsBoolean()) throw new CancellationException();
-            return withApiKey(HttpRequest.POST(PREFIX + "/v1/fingerprints/432"))
+            return withApiKey(HttpRequest.POST(prefix() + "/v1/fingerprints/432"))
                     .json(mapOf(pair("fingerprints", hashes)))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(FingerprintMatchesResult.class)).data();
@@ -300,7 +324,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     public RemoteAddon getAddonById(DownloadProvider downloadProvider, String id) throws IOException {
         SEMAPHORE.acquireUninterruptibly();
         try {
-            Response<CurseAddon> response = withApiKey(HttpRequest.GET(PREFIX + "/v1/mods/" + id))
+            Response<CurseAddon> response = withApiKey(HttpRequest.GET(prefix() + "/v1/mods/" + id))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(CurseAddon.class));
             return response.data.toAddon();
@@ -326,7 +350,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     public RemoteAddon.File getAddonFile(String projectId, String fileId) throws IOException {
         SEMAPHORE.acquireUninterruptibly();
         try {
-            Response<CurseAddon.LatestFile> response = withApiKey(HttpRequest.GET(String.format("%s/v1/mods/%s/files/%s", PREFIX, projectId, fileId)))
+            Response<CurseAddon.LatestFile> response = withApiKey(HttpRequest.GET(String.format("%s/v1/mods/%s/files/%s", prefix(), projectId, fileId)))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(CurseAddon.LatestFile.class));
             return response.data().toVersion().file();
@@ -364,7 +388,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     private static Stream<RemoteAddon.Version> getRemoteVersions(String id, Map<String, String> query) throws IOException {
         SEMAPHORE.acquireUninterruptibly();
         try {
-            String url = NetworkUtils.withQuery(PREFIX + "/v1/mods/" + id + "/files", query);
+            String url = NetworkUtils.withQuery(prefix() + "/v1/mods/" + id + "/files", query);
             Response<List<CurseAddon.LatestFile>> response = withApiKey(HttpRequest.GET(url))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(listTypeOf(CurseAddon.LatestFile.class)));
@@ -384,10 +408,18 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     public String getAddonChangelog(DownloadProvider downloadProvider, String addonId, String versionId) throws IOException {
         SEMAPHORE.acquireUninterruptibly();
         try {
-            Response<String> response = withApiKey(HttpRequest.GET(String.format("%s/v1/mods/%s/files/%s/changelog", PREFIX, addonId, versionId)))
-                    .retry(DEFAULT_RETRY_COUNT)
-                    .getJson(Response.typeOf(String.class));
-            return response.data();
+            try {
+                Response<String> response = withApiKey(HttpRequest.GET(String.format("%s/v1/mods/%s/files/%s/changelog", prefix(), addonId, versionId)))
+                        .retry(DEFAULT_RETRY_COUNT)
+                        .getJson(Response.typeOf(String.class));
+                return response.data();
+            } catch (FileNotFoundException | ResponseCodeException e) {
+                if (e instanceof FileNotFoundException
+                        || e instanceof ResponseCodeException rce && rce.getResponseCode() == 404) {
+                    return null;
+                }
+                throw e;
+            }
         } finally {
             SEMAPHORE.release();
         }
@@ -397,7 +429,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     public @NotNull String getVersionPageUrl(RemoteAddon.Version version) throws IOException {
         SEMAPHORE.acquireUninterruptibly();
         try {
-            Response<CurseAddon> response = withApiKey(HttpRequest.GET(PREFIX + "/v1/mods/" + version.projectId()))
+            Response<CurseAddon> response = withApiKey(HttpRequest.GET(prefix() + "/v1/mods/" + version.projectId()))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(CurseAddon.class));
             var addon = response.data();
@@ -427,7 +459,7 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
         if (section < 0) return Stream.empty();
         SEMAPHORE.acquireUninterruptibly();
         try {
-            Response<List<Category>> categories = withApiKey(HttpRequest.GET(PREFIX + "/v1/categories",
+            Response<List<Category>> categories = withApiKey(HttpRequest.GET(prefix() + "/v1/categories",
                     pair("gameId", "432"), pair("classId", Integer.toString(section))))
                     .retry(DEFAULT_RETRY_COUNT)
                     .getJson(Response.typeOf(listTypeOf(Category.class)));
@@ -642,9 +674,9 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
                 if (downloadUrl == null) {
                     // This addon is not allowed for distribution, and downloadUrl will be null.
                     // We try to find its download url.
-                    return String.format("https://edge.forgecdn.net/files/%d/%d/%s", id / 1000, id % 1000, fileName);
+                    return rewriteDownloadUrl(String.format("https://edge.forgecdn.net/files/%d/%d/%s", id / 1000, id % 1000, fileName));
                 }
-                return downloadUrl;
+                return rewriteDownloadUrl(downloadUrl);
             }
 
             public RemoteAddon.Version toVersion() {
