@@ -1,0 +1,450 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 The HMCL Authors
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+package org.jackhuang.hmcl.ui.decorator;
+
+import com.jfoenix.controls.JFXButton;
+import com.jfoenix.controls.JFXSpinner;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.Timeline;
+import javafx.beans.binding.Bindings;
+import javafx.beans.value.ChangeListener;
+import javafx.css.PseudoClass;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.control.Label;
+import javafx.scene.layout.*;
+import javafx.scene.shape.Rectangle;
+import javafx.scene.shape.SVGPath;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import org.glavo.monetfx.ColorRole;
+import org.jackhuang.hmcl.Metadata;
+import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.*;
+import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
+import org.jackhuang.hmcl.ui.animation.TransitionPane;
+import org.jackhuang.hmcl.ui.wizard.Navigation;
+import org.jackhuang.hmcl.util.StringUtils;
+import org.jackhuang.hmcl.util.TaskManager;
+import org.jackhuang.hmcl.util.platform.OperatingSystem;
+import org.jackhuang.hmcl.util.platform.SystemInfo;
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+
+import static org.jackhuang.hmcl.ui.animation.TransitionPane.DEFAULT_DURATION;
+import static org.jackhuang.hmcl.ui.animation.TransitionPane.DEFAULT_INTERPOLATOR;
+import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
+
+/// Renders the clipped background, title bar, and navigation content owned by a [Decorator].
+@NotNullByDefault
+final class MainWindowPane extends StackPane {
+    /// The corner diameter in logical pixels for normal windows with custom decoration.
+    private static final double ARC;
+
+    static {
+        double arc = SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS ? 8.0 : 32.0;
+        @Nullable String value = System.getProperty("hmcl.windowCornerRadius", System.getenv("HMCL_WINDOW_CORNER_RADIUS"));
+        if (StringUtils.isNotBlank(value)) {
+            try {
+                double radius = Double.parseDouble(value);
+                if (radius >= 0.0 && Double.isFinite(radius)) {
+                    arc = radius * 2.0;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        ARC = arc;
+    }
+
+    /// Selects the title-bar colors used over the launcher background.
+    private static final PseudoClass TRANSPARENT = PseudoClass.getPseudoClass("transparent");
+
+    /// The decorator whose state and actions are represented by this pane.
+    private final Decorator decorator;
+
+    /// The content clip, rounded only for normal windows with custom decoration.
+    private final Rectangle clip = new Rectangle();
+
+    /// The frame containing the title bar and current navigation page.
+    private final BorderPane frame;
+
+    /// The title bar containing page navigation state.
+    private final BorderPane titleBar;
+
+    /// The custom help, minimize, maximize/restore, and close buttons shared by both decoration styles.
+    private final HBox windowButtons;
+
+    /// The button toggling between the maximized and restored window states.
+    private final JFXButton maximizeButton;
+
+    /// The icon shown on [#maximizeButton] while the window is restored.
+    private final SVGPath maximizeIcon;
+
+    /// The icon shown on [#maximizeButton] while the window is maximized or full screen.
+    private final SVGPath restoreIcon;
+
+    /// The transition container used when the title-bar state changes.
+    private final TransitionPane navBarPane;
+
+    /// Retains listener delegates that are registered through weak listener wrappers.
+    @SuppressWarnings("FieldCanBeLocal")
+    private final WeakListenerHolder holder = new WeakListenerHolder();
+
+    /// Creates and wires the main-window content for `decorator`.
+    ///
+    /// @param decorator the owning window decorator
+    MainWindowPane(Decorator decorator) {
+        this.decorator = decorator;
+
+        clip.widthProperty().bind(widthProperty());
+        clip.heightProperty().bind(heightProperty());
+        setClip(clip);
+
+        backgroundProperty().bind(Bindings.createObjectBinding(
+                () -> Themes.windowTransparentProperty().get()
+                        ? null
+                        : new Background(new BackgroundFill(
+                        Themes.getColorScheme().getColor(ColorRole.SURFACE_CONTAINER),
+                        CornerRadii.EMPTY,
+                        Insets.EMPTY)),
+                Themes.windowTransparentProperty(),
+                Themes.colorSchemeProperty()));
+
+        Region backgroundNode = createBackgroundNode();
+
+        frame = new BorderPane();
+        frame.getStyleClass().add("jfx-decorator");
+
+        StackPane center = new StackPane(decorator.getNavigator());
+        center.getStyleClass().add("jfx-decorator-content-container");
+        FXUtils.setOverflowHidden(center);
+        frame.setCenter(center);
+
+        maximizeIcon = SVG.MAXIMIZE.createIcon();
+        restoreIcon = SVG.RESTORE_WINDOW.createIcon();
+        maximizeButton = new JFXButton();
+        windowButtons = createWindowButtons();
+        updateWindowButtons();
+        titleBar = new BorderPane();
+        titleBar.setPickOnBounds(false);
+        titleBar.getStyleClass().addAll("jfx-tool-bar", "background");
+        titleBar.setRight(windowButtons);
+
+        navBarPane = new TransitionPane();
+        titleBar.setCenter(navBarPane);
+        decorator.capableDraggingWindow(navBarPane);
+        frame.setTop(titleBar);
+
+        holder.onWeakChangeAndOperate(Themes.titleBarTransparentProperty(),
+                transparent -> titleBar.pseudoClassStateChanged(TRANSPARENT, transparent));
+
+        ChangeListener<DecoratorPage.@Nullable State> navBarListener = (observable, oldValue, newValue) -> updateNavBar();
+        decorator.stateProperty().addListener(holder.weak(navBarListener));
+        updateNavBar();
+
+        decorator.capableDraggingWindow(titleBar);
+
+        getChildren().setAll(backgroundNode, frame);
+    }
+
+    /// Moves the custom title bar into or out of the native dragging header.
+    ///
+    /// @param decoration the native header support, or `null` for custom decoration
+    void setNativeDecoration(@Nullable NativeWindowDecoration decoration) {
+        frame.setTop(null);
+        if (decoration == null) {
+            frame.setTop(titleBar);
+        } else {
+            decoration.setContent(titleBar);
+            frame.setTop(decoration.headerBar);
+        }
+    }
+
+    /// Enables or disables custom rounding of the content corners.
+    ///
+    /// Native decoration uses square content bounds so the platform can shape the window outline.
+    ///
+    /// @param rounded whether to apply the configured radius, which may be zero
+    void setWindowCornersRounded(boolean rounded) {
+        double arc = rounded ? ARC : 0.0;
+        clip.setArcWidth(arc);
+        clip.setArcHeight(arc);
+    }
+
+    /// Creates the launcher-background layer and keeps it synchronized with the active theme.
+    ///
+    /// @return the mouse-transparent background node
+    private Region createBackgroundNode() {
+        Region backgroundNode = new Region();
+        backgroundNode.setMouseTransparent(true);
+        StackPane.setAlignment(backgroundNode, Pos.BOTTOM_CENTER);
+        holder.onWeakChangeAndOperate(Themes.backgroundProperty(), background -> {
+            double opacity = background.opacity();
+            if (opacity >= 0.001) {
+                backgroundNode.setBackground(background.background());
+                backgroundNode.setOpacity(opacity);
+            } else {
+                backgroundNode.setBackground(null);
+                backgroundNode.setOpacity(0);
+            }
+        });
+        return backgroundNode;
+    }
+
+    /// Creates the task, help, minimize, and application-close buttons.
+    ///
+    /// @return a size-limited top-right button row
+    private HBox createWindowButtons() {
+        HBox buttons = new HBox();
+        buttons.setAlignment(Pos.TOP_RIGHT);
+        decorator.capableDraggingWindow(buttons);
+        buttons.setMaxSize(Region.USE_PREF_SIZE, 40);
+
+        JFXButton tasksButton = new JFXButton();
+        tasksButton.setFocusTraversable(false);
+        tasksButton.setAccessibleText(i18n("task.list"));
+        tasksButton.getStyleClass().add("jfx-decorator-button");
+        tasksButton.setOnAction(event -> {
+            if (!(decorator.getNavigator().getCurrentPage() instanceof TaskManagerPage))
+                Controllers.navigate(new TaskManagerPage());
+        });
+        decorator.forbidDraggingWindow(tasksButton);
+
+        SVGPath tasksEmptyIcon = SVG.LIST_ALT.createIcon();
+
+        holder.onWeakChangeAndOperate(TaskManager.getInstance().statusProperty(), status -> {
+            switch (status) {
+                case IDLE -> tasksButton.setGraphic(tasksEmptyIcon);
+                case PENDING -> tasksButton.setGraphic(SVG.PENDING.createIcon());
+                case RUNNING -> {
+                    JFXSpinner tasksSpinner = new JFXSpinner();
+                    tasksSpinner.getStyleClass().add("small-spinner");
+                    tasksSpinner.setRadius(9);
+                    tasksSpinner.setMouseTransparent(true);
+                    FXUtils.setLimitWidth(tasksSpinner, 20);
+                    FXUtils.setLimitHeight(tasksSpinner, 20);
+                    tasksButton.setGraphic(tasksSpinner);
+                }
+            }
+        });
+
+        JFXButton helpButton = new JFXButton();
+        helpButton.setFocusTraversable(false);
+        helpButton.setGraphic(SVG.HELP.createIcon());
+        helpButton.getStyleClass().add("jfx-decorator-button");
+        helpButton.setOnAction(event -> FXUtils.openLink(Metadata.CONTACT_URL));
+        decorator.forbidDraggingWindow(helpButton);
+
+        JFXButton minimizeButton = new JFXButton();
+        minimizeButton.setFocusTraversable(false);
+        minimizeButton.setGraphic(SVG.MINIMIZE_CENTER.createIcon());
+        minimizeButton.getStyleClass().add("jfx-decorator-button");
+        minimizeButton.setOnAction(event -> decorator.minimizeWindow());
+        decorator.forbidDraggingWindow(minimizeButton);
+
+        maximizeButton.setFocusTraversable(false);
+        maximizeButton.getStyleClass().add("jfx-decorator-button");
+        maximizeButton.setOnAction(event -> decorator.toggleMaximizeWindow());
+        decorator.forbidDraggingWindow(maximizeButton);
+
+        JFXButton closeButton = new JFXButton();
+        closeButton.setFocusTraversable(false);
+        closeButton.setGraphic(SVG.CLOSE.createIcon());
+        closeButton.getStyleClass().add("jfx-decorator-button");
+        closeButton.setOnAction(event -> decorator.closeWindow());
+        decorator.forbidDraggingWindow(closeButton);
+
+        buttons.getChildren().setAll(tasksButton, helpButton, minimizeButton, maximizeButton, closeButton);
+        return buttons;
+    }
+
+    /// Updates the icon, accessibility text and visibility of the maximize/restore button for the
+    /// attached stage. Must be called on the JavaFX application thread.
+    void updateWindowButtons() {
+        Stage stage = decorator.getStage();
+        boolean supported = stage != null && WindowState.supportsMaximization(stage);
+        maximizeButton.setVisible(supported);
+        maximizeButton.setManaged(supported);
+        if (!supported) {
+            return;
+        }
+        boolean expanded = WindowState.isMaximized(stage) || stage.isFullScreen();
+        maximizeButton.setGraphic(expanded ? restoreIcon : maximizeIcon);
+        maximizeButton.setAccessibleText(i18n(expanded ? "button.restore" : "button.maximize"));
+    }
+
+    /// Rebuilds the navigation bar from the current page state.
+    private void updateNavBar() {
+        DecoratorPage.@Nullable State state = decorator.getState();
+        if (state == null) {
+            navBarPane.getChildren().clear();
+            return;
+        }
+
+        Node navBar = createNavBar(state);
+
+        if (state.animate()) {
+            TransitionPane.AnimationProducer animation = switch (decorator.getNavigationDirection()) {
+                case NEXT -> NavBarAnimations.NEXT;
+                case PREVIOUS -> NavBarAnimations.PREVIOUS;
+                default -> ContainerAnimations.FADE;
+            };
+            decorator.setNavigationDirection(Navigation.NavigationDirection.START);
+            navBarPane.setContent(navBar, animation);
+        } else {
+            navBarPane.getChildren().setAll(navBar);
+        }
+    }
+
+    /// Creates the page-specific navigation controls and title.
+    ///
+    /// @param state the current page state
+    /// @return a newly constructed navigation bar
+    private Node createNavBar(DecoratorPage.State state) {
+        HBox navBar = new HBox();
+        navBar.setAlignment(Pos.CENTER_LEFT);
+        decorator.capableDraggingWindow(navBar);
+
+        // Left navigation buttons
+        if (state.backable()) {
+            JFXButton backButton = new JFXButton();
+            backButton.setFocusTraversable(false);
+            backButton.setGraphic(SVG.ARROW_BACK.createIcon());
+            backButton.getStyleClass().add("jfx-decorator-button");
+            backButton.setOnAction(event -> decorator.back());
+            decorator.forbidDraggingWindow(backButton);
+            navBar.getChildren().add(backButton);
+        }
+
+        if (decorator.canCloseProperty().get()) {
+            boolean showCloseAsHome = decorator.showCloseAsHomeProperty().get();
+
+            JFXButton closeButton = new JFXButton();
+            closeButton.setFocusTraversable(false);
+            closeButton.setGraphic((showCloseAsHome ? SVG.HOME : SVG.CLOSE).createIcon());
+            closeButton.getStyleClass().add("jfx-decorator-button");
+            closeButton.setOnAction(event -> decorator.closeCurrentPage());
+            decorator.forbidDraggingWindow(closeButton);
+            navBar.getChildren().add(closeButton);
+        }
+
+        // Center title area
+        StackPane titleArea = new StackPane();
+        titleArea.setAlignment(Pos.CENTER_LEFT);
+        titleArea.setMinWidth(0);
+        decorator.capableDraggingWindow(titleArea);
+        HBox.setHgrow(titleArea, Priority.ALWAYS);
+        if (state.titleNode() != null) {
+            titleArea.getChildren().setAll(state.titleNode());
+            StackPane.setMargin(state.titleNode(), new Insets(0, 0, 0, 8));
+        } else if (state.title() != null) {
+            Label titleLabel = new Label(state.title());
+            titleLabel.getStyleClass().add("jfx-decorator-title");
+            titleLabel.setMinWidth(0);
+            titleLabel.setMouseTransparent(true);
+            titleArea.getChildren().setAll(titleLabel);
+        }
+
+        decorator.registerTitleBar(titleArea);
+
+        if (!navBar.getChildren().isEmpty()) {
+            Insets padding = new Insets(0, 0, 0, 5);
+            navBar.setPadding(padding);
+            titleArea.setPadding(padding);
+        }
+
+        navBar.getChildren().add(titleArea);
+
+        // Right refresh button
+        if (state.refreshable()) {
+            JFXButton refreshButton = new JFXButton();
+            refreshButton.setFocusTraversable(false);
+            refreshButton.setGraphic(SVG.REFRESH.createIcon());
+            refreshButton.getStyleClass().add("jfx-decorator-button");
+            refreshButton.setOnAction(event -> decorator.refresh());
+            decorator.forbidDraggingWindow(refreshButton);
+
+            navBar.getChildren().add(refreshButton);
+        }
+
+        return navBar;
+    }
+
+    /// Produces directional transitions for page-title changes.
+    private enum NavBarAnimations implements TransitionPane.AnimationProducer {
+        /// Moves the next title in from the right.
+        NEXT {
+            /// {@inheritDoc}
+            @Override
+            public void init(TransitionPane container, Node previousNode, Node nextNode) {
+                super.init(container, previousNode, nextNode);
+                nextNode.setTranslateX(container.getWidth());
+                // Clipping hides the title; nonzero opacity skips offscreen rendering preparation.
+                nextNode.setOpacity(1);
+            }
+
+            /// {@inheritDoc}
+            @Override
+            public Timeline animate(Pane container, Node previousNode, Node nextNode) {
+                return createTimeline(previousNode, nextNode, 50, -50);
+            }
+
+            /// {@inheritDoc}
+            @Override
+            public TransitionPane.AnimationProducer opposite() {
+                return PREVIOUS;
+            }
+        },
+
+        /// Moves the previous title in from the left.
+        PREVIOUS {
+            /// {@inheritDoc}
+            @Override
+            public void init(TransitionPane container, Node previousNode, Node nextNode) {
+                super.init(container, previousNode, nextNode);
+                nextNode.setTranslateX(-container.getWidth());
+                // Clipping hides the title; nonzero opacity skips offscreen rendering preparation.
+                nextNode.setOpacity(1);
+            }
+
+            /// {@inheritDoc}
+            @Override
+            public Timeline animate(Pane container, Node previousNode, Node nextNode) {
+                return createTimeline(previousNode, nextNode, -50, 50);
+            }
+
+            /// {@inheritDoc}
+            @Override
+            public TransitionPane.AnimationProducer opposite() {
+                return NEXT;
+            }
+        };
+
+        /// Creates a title transition with the supplied horizontal offsets.
+        ///
+        /// @param previousNode   the title being removed
+        /// @param nextNode       the title being shown
+        /// @param nextOffset     the initial offset of the next title
+        /// @param previousOffset the final offset of the previous title
+        /// @return the unstarted transition timeline
+        private static Timeline createTimeline(
+                Node previousNode,
+                Node nextNode,
+                double nextOffset,
+                double previousOffset) {
+            return new Timeline(
+                    new KeyFrame(Duration.ZERO,
+                            new KeyValue(nextNode.translateXProperty(), nextOffset, DEFAULT_INTERPOLATOR),
+                            new KeyValue(previousNode.translateXProperty(), 0, DEFAULT_INTERPOLATOR),
+                            new KeyValue(nextNode.opacityProperty(), 0, DEFAULT_INTERPOLATOR),
+                            new KeyValue(previousNode.opacityProperty(), 1, DEFAULT_INTERPOLATOR)),
+                    new KeyFrame(DEFAULT_DURATION,
+                            new KeyValue(nextNode.translateXProperty(), 0, DEFAULT_INTERPOLATOR),
+                            new KeyValue(previousNode.translateXProperty(), previousOffset, DEFAULT_INTERPOLATOR),
+                            new KeyValue(nextNode.opacityProperty(), 1, DEFAULT_INTERPOLATOR),
+                            new KeyValue(previousNode.opacityProperty(), 0, DEFAULT_INTERPOLATOR)));
+        }
+    }
+}

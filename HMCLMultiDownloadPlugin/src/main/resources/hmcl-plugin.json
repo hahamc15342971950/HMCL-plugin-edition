@@ -1,0 +1,9 @@
+{
+  "id": "tools.multidownload",
+  "name": "多线程下载器",
+  "version": "1.2.0",
+  "author": "HMCL Plugin SDK",
+  "description": "自动接管启动器发起的 MOD、游戏本体、依赖库与资源下载，按 HTTP Range 分段并发下载（保留启动器的 SHA-1 校验、缓存与目标路径，失败自动回退内置下载）；插件页面实时显示拦截次数、已接管数量与每次跳过/失败原因，并写入 auto-log.txt；也支持手动粘贴链接下载。",
+  "entry": "org.jackhuang.hmcl.plugin.multidownload.MultiDownloadPlugin",
+  "minLauncherVersion": "3.18"
+}

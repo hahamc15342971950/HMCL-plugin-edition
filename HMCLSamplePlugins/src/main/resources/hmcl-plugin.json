@@ -1,0 +1,9 @@
+{
+  "id": "sample.notes",
+  "name": "示例插件：启动笔记",
+  "version": "1.0.0",
+  "author": "HMCL Plugin SDK",
+  "description": "演示插件页面、事件订阅、启动参数注入和插件数据目录。",
+  "entry": "org.jackhuang.hmcl.plugin.sample.SamplePlugin",
+  "minLauncherVersion": "3.18"
+}
