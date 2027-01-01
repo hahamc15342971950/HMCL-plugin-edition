@@ -406,6 +406,7 @@ context.registerDownloadInterceptor(downloadContext -> {
 - **CurseForge**：没有配置 `hmcl.curseforge.apikey` 时自动改用 MCIM 国内镜像 `https://mod.mcimirror.top/curseforge`（接口与官方一致，`edge.forgecdn.net` 下载链接自动改写为镜像加速）；配置了 API Key 时仍走官方 `api.curseforge.com`。
 - **搜索**：GitHub 使用 `api.github.com/search/repositories`（自动附加 `minecraft mod` 与当前游戏版本关键词）；Gitee 使用 `so.gitee.com` 的公开搜索接口（与其搜索页 `https://so.gitee.com/?q=...` 同源，无需令牌，返回 `owner/repo`、描述、Star、最近推送时间），源码包地址为 `https://gitee.com/{owner}/{repo}/repository/archive/{branch}.zip`；仓库以 `owner/repo` 作为标识。
 - **版本列表**：读取仓库 Releases（`/repos/{id}/releases`），每个 `.jar` 附件作为一个可下载版本（自动忽略 `-sources.jar`、`-javadoc.jar`），版本类型按 prerelease 显示为 Beta 或 Release。
+- **一键下载**：GitHub / Gitee 的版本在下载页点击安装后立即开始下载，不弹出文件名确认框；源码构建版本直接进入下载 + Gradle 编译流程。
 - **源码自动编译（默认开启）**：若仓库没有带 jar 附件的 Release，会显示「源码构建 (分支名)」版本，下载仓库源码 zip 后自动执行 Gradle 编译：
   1. 启动器把源码包下载到实例目录下 `.hmcl-gradle-build/` 临时目录并解压；
   2. 优先使用项目自带的 Gradle Wrapper（`gradlew` / `gradlew.bat`），没有 Wrapper 时调用系统 PATH 中的 `gradle` 命令，执行 `build -x test --no-daemon --console=plain`（自动设置 `JAVA_HOME` 为启动器所用 Java）；

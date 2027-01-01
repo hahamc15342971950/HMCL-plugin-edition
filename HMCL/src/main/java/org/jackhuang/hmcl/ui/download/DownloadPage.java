@@ -179,6 +179,23 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
 
         var targetPath = runDirectory.resolve(subdirectoryName);
 
+        // GitHub/Gitee downloads start immediately on one click, without asking for a file name.
+        if (file.source() == RemoteAddon.Source.GITHUB || file.source() == RemoteAddon.Source.GITEE) {
+            String fileName = file.file().filename();
+            if (fileName == null || fileName.isBlank()) {
+                fileName = (file.projectId() != null ? file.projectId().replace('/', '-') : "mod")
+                        + "-" + (file.version() != null ? file.version() : "latest") + ".jar";
+            }
+            Path dest = targetPath.resolve(fileName);
+            boolean resolveDependencies = "mods".equals(subdirectoryName) && instance != null;
+            if (!resolveDependencies) {
+                startDownload(downloadProvider, null, file, dest, targetPath, false, null, List.of(), fileName);
+            } else {
+                prepareModDownload(downloadProvider, instance, file, dest, targetPath, fileName);
+            }
+            return;
+        }
+
         FileNameSet existingPaths;
         try {
             existingPaths = FileNameSet.list(targetPath, null);
